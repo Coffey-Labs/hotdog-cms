@@ -126,6 +126,30 @@ WantedBy=multi-user.target
 The service user needs write access to the document root's parent folder
 (the swap renames the root), and nothing else.
 
+### Forms on the same server: `-source`
+
+The forms endpoint reads the site's `site.yaml` and `forms/`, which aren't
+in the built site. `-source` has the agent keep a copy of just those:
+
+    hotdog-cms pull -repo https://git.example.org/me/site.git -out /srv/hotdog/www -source /srv/hotdog/source -every 1m
+
+and the endpoint points its site at it (`dir: /srv/hotdog/source` in
+`endpoint.yaml`, see [forms.md](forms.md#running-it)).
+
+- The copy is written only after a commit has built and passed its checks,
+  so the forms always match the live site.
+- It's built beside the folder and swapped in whole, like the document root,
+  so the endpoint never reads half of an update. The endpoint notices the
+  new copy within a few seconds and reloads its forms on its own.
+- `-source` must be a folder of its own: not inside the document root or the
+  clone, and not a folder with your own files in it (the agent refuses to
+  replace one it didn't write).
+
+In containers, share the **parent** folder (`/srv/hotdog` above) between the
+agent and the endpoint, not `source` or `www` themselves. The swap renames
+the folder, and a container that mounted the folder itself would keep
+seeing the old one.
+
 ## Serving the files
 
 Any web server that serves files works. What HotDog CMS output expects:

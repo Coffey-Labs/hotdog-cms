@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.coffeylabs.org/coffey-labs/hotdog-cms/internal/about"
@@ -21,10 +23,15 @@ import (
 
 // Server answers /_hotdog/... for every configured site.
 type Server struct {
-	cfg    *Config
-	sites  map[string]*siteRuntime
-	tokens tokens
-	limit  *limiter
+	cfg        *Config
+	configFile string
+	// sites is swapped whole by Reload; requests read whichever map is
+	// current when they start.
+	sites    atomic.Pointer[map[string]*siteRuntime]
+	reloadMu sync.Mutex
+	seen     string // fingerprint of what the last load read (reload.go)
+	tokens   tokens
+	limit    *limiter
 	// searchLimit: searches are cheap but not free; 120 a minute per
 	// connection is far beyond anyone typing.
 	searchLimit *limiter
@@ -49,7 +56,7 @@ func New(configFile string, logw io.Writer) (*Server, error) {
 		return nil, errors.New("HOTDOG_FORM_SECRET must be set, at least 32 characters (openssl rand -hex 32)")
 	}
 	s := &Server{
-		cfg: cfg, sites: sites, tokens: tokens{secret: []byte(secret)},
+		cfg: cfg, configFile: configFile, tokens: tokens{secret: []byte(secret)},
 		limit:       newLimiter(cfg.RateLimit.Count, cfg.RateLimit.Window),
 		searchLimit: newLimiter(120, time.Minute),
 		mail:        newMailer(cfg.SMTP), turnstile: os.Getenv("HOTDOG_TURNSTILE_SECRET"),
@@ -60,6 +67,8 @@ func New(configFile string, logw io.Writer) (*Server, error) {
 		s.trusted = append(s.trusted, n)
 	}
 	s.search = newSearcher()
+	s.sites.Store(&sites)
+	s.seen = fingerprint(configFile, sites)
 	return s, nil
 }
 
@@ -82,7 +91,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	rt := s.sites[host]
+	rt := s.site(host)
 	if rt == nil {
 		http.Error(w, "unknown site", http.StatusNotFound)
 		return

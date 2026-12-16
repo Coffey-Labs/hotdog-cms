@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.coffeylabs.org/coffey-labs/hotdog-cms/internal/about"
@@ -344,13 +346,14 @@ func cmdPull(args []string) error {
 	subdir := fl.String("subdir", "", "the site's folder inside the repository")
 	out := fl.String("out", "", "the web root to publish into (required)")
 	cache := fl.String("cache", "", "where to keep the clone (default under the user cache folder)")
+	source := fl.String("source", "", "after each publish, also copy site.yaml and forms/ here, for a forms endpoint on this server")
 	every := fl.Duration("every", 0, "keep checking at this interval (e.g. 1m); 0 checks once and exits")
 	platform := fl.String("platform", "", "github, gitlab, gitea, forgejo, gogs, bitbucket or git (default: guessed from the repository URL)")
 	hook := fl.String("hook", "", "also listen here for push webhooks, e.g. 127.0.0.1:8170 behind a proxy (needs HOTDOG_HOOK_SECRET)")
 	indexnow := fl.Bool("indexnow", false, "after each publish, tell search engines which pages changed (needs indexnow.key in site.yaml)")
 	_ = fl.Parse(args)
 	if *repo == "" || *out == "" {
-		return errors.New("usage: hotdog-cms pull -repo URL -out DIR [-branch main] [-every 1m] [-hook ADDR]")
+		return errors.New("usage: hotdog-cms pull -repo URL -out DIR [-branch main] [-every 1m] [-hook ADDR] [-source DIR]")
 	}
 	fr, err := forge.Parse(*repo, forge.Kind(*platform))
 	if err != nil {
@@ -359,9 +362,36 @@ func cmdPull(args []string) error {
 	if *subdir != "" && (filepath.IsAbs(*subdir) || strings.Contains(*subdir, "..")) {
 		return errors.New("-subdir must be a relative path inside the repository")
 	}
-	return publish.Pull(publish.PullOptions{IndexNow: *indexnow, Repo: *repo, Branch: *branch, Subdir: *subdir, Out: *out, Cache: *cache, Every: *every,
+	if *source != "" {
+		if err := separateFolders(*source, *out, *cache); err != nil {
+			return err
+		}
+	}
+	return publish.Pull(publish.PullOptions{IndexNow: *indexnow, Repo: *repo, Branch: *branch, Subdir: *subdir, Out: *out, Cache: *cache, Source: *source, Every: *every,
 		Git: gitx.FromEnv(fr.Kind.TokenUser()), Log: os.Stdout,
 		HookAddr: *hook, HookSecret: os.Getenv("HOTDOG_HOOK_SECRET"), HookKind: fr.Kind})
+}
+
+// separateFolders refuses a -source that overlaps the web root or the clone:
+// each of them is replaced whole, so one inside another would be wiped.
+func separateFolders(source, out, cache string) error {
+	a, err := filepath.Abs(source)
+	if err != nil {
+		return err
+	}
+	for _, other := range []string{out, cache} {
+		if other == "" {
+			continue
+		}
+		b, err := filepath.Abs(other)
+		if err != nil {
+			return err
+		}
+		if a == b || strings.HasPrefix(a, b+string(filepath.Separator)) || strings.HasPrefix(b, a+string(filepath.Separator)) {
+			return fmt.Errorf("-source %s overlaps %s; give it a folder of its own", source, other)
+		}
+	}
+	return nil
 }
 
 func cmdPreview(args []string) error {
@@ -478,12 +508,27 @@ func cmdCI(args []string) error {
 func cmdEndpoint(args []string) error {
 	fl := flag.NewFlagSet("endpoint", flag.ExitOnError)
 	config := fl.String("config", "endpoint.yaml", "the endpoint's configuration")
+	watch := fl.Duration("watch", 5*time.Second, "reload sites and forms when their files change, checking this often; 0 turns it off (SIGHUP always reloads)")
 	_ = fl.Parse(args)
 	srv, err := endpoint.New(*config, os.Stdout)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("endpoint listening on %s\n", srv.Listen())
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		for range hup {
+			if err := srv.Reload(); err != nil {
+				fmt.Printf("reload: %v; still serving the forms loaded before\n", err)
+			} else {
+				fmt.Println("reload: sites and forms reloaded")
+			}
+		}
+	}()
+	if *watch > 0 {
+		go srv.Watch(*watch)
+	}
 	viewer, viewerAddr, err := srv.Viewer()
 	if err != nil {
 		return err
