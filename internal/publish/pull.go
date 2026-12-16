@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,11 +25,15 @@ import (
 // Nothing pushes to the server, so the server needs no deploy access, and the
 // repository can be read with a read-only deploy key or token.
 type PullOptions struct {
-	Repo    string        // anything git can clone
-	Branch  string        // default main
-	Subdir  string        // the site's folder inside the repository, if not the root
-	Out     string        // the web root to publish into
-	Cache   string        // where the clone lives; default under the user cache dir
+	Repo   string // anything git can clone
+	Branch string // default main
+	Subdir string // the site's folder inside the repository, if not the root
+	Out    string // the web root to publish into
+	Cache  string // where the clone lives; default under the user cache dir
+	// Source, if set, gets a copy of the parts of the site the forms
+	// endpoint reads (site.yaml and forms/) after each successful publish,
+	// so an endpoint on the same server always matches the live site.
+	Source  string
 	Every   time.Duration // 0 with no hook: check once and exit (systemd timer)
 	Git     gitx.Auth
 	Log     io.Writer
@@ -80,7 +85,7 @@ func Pull(o PullOptions) error {
 		defer t.Stop()
 		tick = t.C
 	}
-	last := ""
+	last, sourceAt := "", ""
 	var due time.Time // a scheduled page's publish_at: rebuild then, commit or not
 	for {
 		head, err := o.sync()
@@ -107,6 +112,17 @@ func Pull(o PullOptions) error {
 				if o.OnBuild != nil {
 					o.OnBuild(res)
 				}
+			}
+		}
+		// The endpoint's copy follows the live site, and is tried again on
+		// the next round if writing it failed.
+		if o.Source != "" && last != "" && sourceAt != last && last == head {
+			if serr := InstallSource(filepath.Join(o.Cache, o.Subdir), o.Source, last); serr != nil {
+				err = fmt.Errorf("the site is live, but the endpoint's copy at %s is unchanged: %w", o.Source, serr)
+				fmt.Fprintln(o.Log, err)
+			} else {
+				sourceAt = last
+				fmt.Fprintf(o.Log, "endpoint source at %s is at %s\n", o.Source, short(last))
 			}
 		}
 		if o.Every == 0 && o.HookAddr == "" {
@@ -157,6 +173,50 @@ func buildChecked(siteDir, out string) (*isolate.Summary, error) {
 	}
 	res.Out = out
 	return res, nil
+}
+
+// SourceStamp is the file in a source copy that names the commit it came
+// from. The endpoint watches it, so an update reaches it without a restart.
+const SourceStamp = ".hotdog-source"
+
+// InstallSource puts site.yaml and forms/*.yaml from siteDir into dst, built
+// beside it and swapped in whole, so the endpoint never reads half of an
+// update. Like the web root, dst must be empty, missing or an earlier copy.
+func InstallSource(siteDir, dst, commit string) error {
+	stage := dst + ".hotdog-cms-stage"
+	_ = os.RemoveAll(stage)
+	defer os.RemoveAll(stage)
+	if err := os.MkdirAll(filepath.Join(stage, "forms"), 0o755); err != nil {
+		return err
+	}
+	copyFile := func(rel string) error {
+		b, err := os.ReadFile(filepath.Join(siteDir, rel))
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(stage, rel), b, 0o644)
+	}
+	if err := copyFile("site.yaml"); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(filepath.Join(siteDir, "forms"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range entries {
+		if e.Type().IsRegular() && filepath.Ext(e.Name()) == ".yaml" {
+			if err := copyFile(filepath.Join("forms", e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stage, SourceStamp), []byte(commit+"\n"), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, build.Marker), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+		return err
+	}
+	return build.Install(stage, dst)
 }
 
 // sync brings the private clone to the branch's tip and returns its commit.

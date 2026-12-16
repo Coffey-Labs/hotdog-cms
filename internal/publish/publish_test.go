@@ -194,6 +194,83 @@ func TestPull(t *testing.T) {
 	}
 }
 
+func TestPullSource(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := t.TempDir()
+	starterSite(t, repo)
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("add", "-A")
+	git("commit", "-q", "-m", "site")
+	src := filepath.Join(t.TempDir(), "source")
+	opt := PullOptions{Repo: repo, Out: filepath.Join(t.TempDir(), "www"), Cache: filepath.Join(t.TempDir(), "clone"), Source: src, Log: &bytes.Buffer{}}
+	if err := Pull(opt); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"site.yaml", "forms/contact.yaml", SourceStamp} {
+		if _, err := os.Stat(filepath.Join(src, f)); err != nil {
+			t.Errorf("source copy is missing %s", f)
+		}
+	}
+	for _, f := range []string{"content", "layouts", ".git"} {
+		if _, err := os.Stat(filepath.Join(src, f)); err == nil {
+			t.Errorf("source copy has %s, which the endpoint doesn't read", f)
+		}
+	}
+	first, _ := os.ReadFile(filepath.Join(src, SourceStamp))
+
+	os.WriteFile(filepath.Join(repo, "forms", "newsletter.yaml"), []byte("to: hello@example.org\nfields:\n  - { name: email, type: email, required: true }\n"), 0o644)
+	git("add", "-A")
+	git("commit", "-q", "-m", "newsletter")
+	if err := Pull(opt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(src, "forms", "newsletter.yaml")); err != nil {
+		t.Fatal("new form did not reach the source copy")
+	}
+	second, _ := os.ReadFile(filepath.Join(src, SourceStamp))
+	if bytes.Equal(first, second) {
+		t.Error("stamp did not move to the new commit")
+	}
+
+	// A commit that fails to build leaves the endpoint's copy where the
+	// live site is.
+	os.Remove(filepath.Join(repo, "forms", "newsletter.yaml"))
+	os.WriteFile(filepath.Join(repo, "content", "broken.md"), []byte("---\nlayout: nope\ntitle: x\n---\n"), 0o644)
+	git("add", "-A")
+	git("commit", "-q", "-m", "broken")
+	if err := Pull(opt); err == nil {
+		t.Fatal("a broken build reported success")
+	}
+	if _, err := os.Stat(filepath.Join(src, "forms", "newsletter.yaml")); err != nil {
+		t.Fatal("a failed build changed the endpoint's copy")
+	}
+	if b, _ := os.ReadFile(filepath.Join(src, SourceStamp)); !bytes.Equal(b, second) {
+		t.Error("a failed build moved the stamp")
+	}
+}
+
+func TestInstallSourceRefusesForeignFolder(t *testing.T) {
+	site := t.TempDir()
+	os.WriteFile(filepath.Join(site, "site.yaml"), []byte("name: x\nurl: https://example.org\n"), 0o644)
+	dst := t.TempDir()
+	os.WriteFile(filepath.Join(dst, "notes.txt"), []byte("mine"), 0o644)
+	if err := InstallSource(site, dst, "abc"); err == nil {
+		t.Fatal("replaced a folder hotdog-cms did not write")
+	}
+	if _, err := os.Stat(filepath.Join(dst, "notes.txt")); err != nil {
+		t.Fatal("the folder's own file is gone")
+	}
+}
+
 func TestPullRefusesFailedChecks(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")

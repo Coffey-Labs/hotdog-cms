@@ -85,7 +85,7 @@ func (v *viewer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	sr := v.s.sites[strings.ToLower(parts[1])]
+	sr := v.s.site(strings.ToLower(parts[1]))
 	if sr == nil {
 		http.NotFound(w, r)
 		return

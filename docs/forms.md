@@ -118,6 +118,19 @@ location /_hotdog/ {
 
 For local work, `hotdog-cms serve -endpoint http://127.0.0.1:8180` does the same.
 
+### Keeping the forms current
+
+The endpoint reloads a site's `site.yaml` and forms when they change, with
+no restart: it checks every 5 seconds (`-watch 10s` to change that, `-watch
+0` to turn it off), and reloads at once on `SIGHUP`. If the new files don't
+load, say a form sends to an address outside `recipients`, it logs why and
+keeps serving the forms it had. Changes to `listen`, `smtp`, `rate_limit`,
+`trusted_proxies`, `viewer` and `source` still need a restart.
+
+`dir` needs a copy of the site's source on the endpoint's server. With the
+pull agent there, `pull -source` keeps one up to date for you
+([publishing.md](publishing.md#forms-on-the-same-server--source)).
+
 `/_hotdog/source` sends people to the endpoint's source code, as the AGPL
 asks of software people use over a network. Leave `source` out when running
 HotDog CMS as released; if you've changed the code, publish your changes and

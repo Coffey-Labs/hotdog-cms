@@ -281,7 +281,7 @@ func TestSMTPDelivery(t *testing.T) {
 	s, _, _ := setup(t, "")
 	port := ln.Addr().(*net.TCPAddr).Port
 	s.mail = newMailer(SMTPConfig{Host: "127.0.0.1", Port: port, From: "forms@example.org", TLS: "none"})
-	f := s.sites["example.org"].forms["contact"]
+	f := s.site("example.org").forms["contact"]
 	sub, problems := f.Check(map[string][]string{"name": {"Zoë"}, "email": {"z@example.net"}, "message": {"Grüße"}})
 	if problems != nil {
 		t.Fatal(problems)
