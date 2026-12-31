@@ -295,3 +295,12 @@ dark one. A theme without these rules shows the code as before.
 (the site's name if it's left out), `copyright_url:` links that name, and `credit: true` puts "Built with
 HotDog CMS" in the middle of the footer, linking to hotdogcms.org. New sites
 start with the credit on; set `credit: false` to take it off.
+
+## The generator tag
+
+Every page also gets `<meta name="generator" content="HotDog CMS">` at the end
+of its head, the usual way for a site to say what made it. Visitors don't see
+it, and it sends nothing anywhere. It doesn't give the version. The build adds
+it whatever the theme, so there's nothing to put in a template; a page whose
+template already has a generator tag keeps its own. `generator: false` in
+`site.yaml` leaves it out.
