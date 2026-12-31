@@ -143,7 +143,11 @@ func Run(opt Options) (*Result, error) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(dst, buf.Bytes(), 0o644); err != nil {
+		html := buf.Bytes()
+		if s.Config.GeneratorOn() {
+			html = addGenerator(html)
+		}
+		if err := os.WriteFile(dst, html, 0o644); err != nil {
 			return nil, err
 		}
 		res.Pages++
@@ -375,6 +379,9 @@ func RenderPage(siteDir, source string, content []byte, opt Options) ([]byte, st
 		buf := &capped{max: maxPage}
 		if err := tpl.layouts[layout].ExecuteTemplate(buf, "base", p); err != nil {
 			return nil, "", fmt.Errorf("layout %s: %w", layout, err)
+		}
+		if s.Config.GeneratorOn() {
+			return addGenerator(buf.Bytes()), p.Path, nil
 		}
 		return buf.Bytes(), p.Path, nil
 	}

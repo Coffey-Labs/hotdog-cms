@@ -33,7 +33,10 @@ type Config struct {
 	CopyrightURL string `yaml:"copyright_url"`
 	// Credit shows "Built with HotDog CMS" in the footer, linking to
 	// hotdogcms.org.
-	Credit      bool                        `yaml:"credit"`
+	Credit bool `yaml:"credit"`
+	// Generator writes <meta name="generator" content="HotDog CMS"> in every
+	// page's head. On unless set to false.
+	Generator   *bool                       `yaml:"generator"`
 	Markdown    MarkdownConfig              `yaml:"markdown"`
 	Collections map[string]CollectionConfig `yaml:"collections"`
 	Taxonomies  []string                    `yaml:"taxonomies"`
@@ -82,6 +85,9 @@ type Config struct {
 	Check   CheckConfig    `yaml:"check"`
 	Params  map[string]any `yaml:"params"`
 }
+
+// GeneratorOn reports whether pages name HotDog in their head.
+func (c *Config) GeneratorOn() bool { return c.Generator == nil || *c.Generator }
 
 // MarkdownConfig controls how page bodies are rendered.
 type MarkdownConfig struct {

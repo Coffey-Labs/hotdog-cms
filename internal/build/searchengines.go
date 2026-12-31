@@ -1,6 +1,7 @@
 package build
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -57,7 +58,8 @@ func writeSearchFiles(out string, cfg *site.Config) error {
 		}
 		rel, _ := filepath.Rel(out, p)
 		u := "/" + strings.TrimSuffix(filepath.ToSlash(rel), "index.html")
-		sum := sha256.Sum256(data)
+		// The generator tag isn't a change worth telling search engines about.
+		sum := sha256.Sum256(bytes.Replace(data, []byte(generatorTag), nil, 1))
 		lines = append(lines, u+"\t"+hex.EncodeToString(sum[:12]))
 		return nil
 	})

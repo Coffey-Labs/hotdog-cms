@@ -9,6 +9,9 @@ author: Your Name
 # copyright: Your Name
 # copyright_url: https://example.org/   # links the name
 credit: true
+# Pages also name HotDog CMS in their head, where only software looks
+# (<meta name="generator">). Set this to false to leave it out.
+# generator: false
 # Where the site's events happen; event and banner times are read in it.
 # timezone: America/Phoenix
 
